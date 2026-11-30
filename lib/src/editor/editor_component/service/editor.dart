@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:prevon_quilltext_engine/prevon_quilltext_engine.dart';
@@ -316,6 +317,7 @@ class _AppFlowyEditorState extends State<AppFlowyEditor> {
 
     _updateValues();
     editorState.renderer = _renderer;
+    _syncAutoLinkWatcher();
 
     // auto focus
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
@@ -323,8 +325,26 @@ class _AppFlowyEditorState extends State<AppFlowyEditor> {
     });
   }
 
+  // PREVON PATCH: an editor that has the typed-address shortcut also links the
+  // finished word after a phone keyboard's commit or a line break (the
+  // shortcut alone only sees a typed ' ').
+  StreamSubscription<EditorTransactionValue>? _autoLinkSub;
+  EditorState? _autoLinkFor;
+
+  void _syncAutoLinkWatcher() {
+    final want = widget.editable &&
+        widget.characterShortcutEvents.contains(autoLinkOnSpace);
+    if (want && _autoLinkSub != null && identical(_autoLinkFor, editorState)) {
+      return;
+    }
+    _autoLinkSub?.cancel();
+    _autoLinkSub = want ? attachAutoLinkWatcher(editorState) : null;
+    _autoLinkFor = want ? editorState : null;
+  }
+
   @override
   void dispose() {
+    _autoLinkSub?.cancel();
     // dispose the scroll controller if it's created by the editor
     if (widget.editorScrollController == null) {
       editorScrollController.dispose();
@@ -338,6 +358,7 @@ class _AppFlowyEditorState extends State<AppFlowyEditor> {
     super.didUpdateWidget(oldWidget);
 
     _updateValues();
+    _syncAutoLinkWatcher();
 
     if (editorState.service != oldWidget.editorState.service) {
       editorState.renderer = _renderer;

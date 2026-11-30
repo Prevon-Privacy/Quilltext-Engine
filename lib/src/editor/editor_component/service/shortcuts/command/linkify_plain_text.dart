@@ -3,26 +3,23 @@
 // so a URL the user TYPES (not pastes) becomes a live link the next time
 // the buffer is sealed to disk.
 //
-// Pairs with the shared regexes in `url_phone_regex.dart` (consumed by
-// both this file and the paste handler). Keep the two regex definitions
-// in ONE place; do not duplicate them here or in paste_command.dart.
+// Pairs with `auto_link.dart` (what is a web address: typing, paste and this
+// pass all ask it) and the phone regex in `url_phone_regex.dart`. Keep the
+// definitions in ONE place; do not duplicate them here.
 //
 // The same skip rules from `_pasteCommandHandler` apply as
 // **inviolable pre-conditions** here:
 //
-//   1. Already linkified — don't double-attribute an existing href run.
+//   1. Already linkified (or inline code) — don't double-attribute.
 //   2. Cursor lives INSIDE [matchStart, matchEnd) of the match — the user
 //      is still composing that token, do NOT preempt them.
-//   3. Terminator rule — a match is only "finitely finished" when the
-//      character immediately AFTER it is whitespace, a newline, or
-//      end-of-document — EXCEPT when end-of-document AND the cursor is
-//      sitting at the match end (offset == matchEnd), skip too. This is
-//      how an in-progress URL like "https://ex" mid-typing survives the
-//      3-second autosave flush unharmed even when the document already
-//      has no trailing whitespace/newline.
+//   3. Terminator rule — a word that ends the paragraph while the cursor
+//      sits at its end is still being typed: skip it, so an in-progress URL
+//      survives the 3-second autosave flush unharmed.
 
 import 'package:prevon_quilltext_engine/prevon_quilltext_engine.dart';
 
+import 'auto_link.dart';
 import 'url_phone_regex.dart';
 
 /// Walks [editorState]'s document, applies the URL/phone linkification
@@ -49,7 +46,7 @@ Future<bool> linkifyDocument(EditorState editorState) async {
   // Resolve the cursor's (path, offset-within-block) once for cheap
   // per-match skipping. If selection is null (no focus), nothing can be
   // "in progress" — every match is eligible excluding only the
-  // already-linkified and terminator checks.
+  // already-linkified check.
   final selection = editorState.selection;
   Node? cursorNode;
   int? cursorOffset;
@@ -59,65 +56,28 @@ Future<bool> linkifyDocument(EditorState editorState) async {
   }
   final bool hasCursor = cursorNode != null && cursorOffset != null;
 
-  bool rangesAlreadyContainsHref(Delta delta, int start, int end) {
-    // walk `[start, end)` in delta.ops, returning true if ANY op in
-    // the range carries an href attribute (= already linkified).
-    int deltaOffset = 0;
-    for (final op in delta) {
-      final opStart = deltaOffset;
-      final opEnd = deltaOffset + op.length;
-      deltaOffset = opEnd;
-      if (opEnd <= start) continue;
-      if (opStart >= end) break;
-      final attrs = op.attributes;
-      if (attrs != null && attrs.containsKey(AppFlowyRichTextKeys.href)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool isWhitespaceLike(String c) =>
-      c == ' ' || c == '\n' || c == '\r' || c == '\t';
-
-  // Decision matrix for a single match (start, end, text):
+  // Decision matrix for a single match (start, end):
   //
   //   Cursor in (start, end)?  → skip (in-progress).
-  //   Already linked?          → skip (no-op).
-  //   Terminator is EOD
-  //     AND cursor at end?     → skip (mid-typing URL whose terminator
-  //                                hasn't been typed yet).
+  //   Already linked / code?   → skip (no-op).
+  //   Word ends the paragraph
+  //     AND cursor at its end? → skip (mid-typing: the terminator has not
+  //                                been typed yet).
   //   else                     → linkify.
-  bool shouldLinkifyForMatch(Delta nodeDelta, Node node, int start, int end) {
-    final cursorInThisNode = hasCursor && identical(node, cursorNode);
-    if (cursorInThisNode) {
-      // `cursorOffset` is provably non-null here because `hasCursor`
-      // gates on `cursorOffset != null`. The Dart static analyzer
-      // doesn't carry the implication through `&&`, so the explicit
-      // `!` is needed; the surrounding ignore directive keeps the
-      // `unnecessary_non_null_assertion` lint gated to this line.
-      // ignore: unnecessary_non_null_assertion
-      final cursorOffsetHere = cursorOffset!;
-      if (cursorOffsetHere > start && cursorOffsetHere < end) {
-        return false;
-      }
+  bool shouldLinkifyForMatch(
+    Delta nodeDelta,
+    Node node,
+    int start,
+    int end,
+    int wordEnd,
+  ) {
+    final cursorHere =
+        hasCursor && identical(node, cursorNode) ? cursorOffset : null;
+    if (cursorHere != null && cursorHere > start && cursorHere < end) {
+      return false;
     }
-    if (rangesAlreadyContainsHref(nodeDelta, start, end)) return false;
-    if (end == nodeDelta.toPlainText().length) {
-      // End-of-block terminator. Only eligible if the cursor is
-      // strictly past the match end — otherwise it's an in-progress
-      // URL whose terminator hasn't been typed yet (test fixture
-      // expectation: "https://ex" at EOD with cursor at 11 must NOT
-      // linkify).
-      if (cursorInThisNode &&
-          // ignore: unnecessary_non_null_assertion
-          cursorOffset == end) {
-        return false;
-      }
-      return true;
-    }
-    // Non-EOD terminator: must be whitespace / newline.
-    return isWhitespaceLike(nodeDelta.toPlainText()[end]);
+    if (rangeIsLinkedOrCode(nodeDelta, start, end)) return false;
+    return !(wordEnd == nodeDelta.length && cursorHere == wordEnd);
   }
 
   final transaction = editorState.transaction;
@@ -125,7 +85,7 @@ Future<bool> linkifyDocument(EditorState editorState) async {
 
   void visit(Node node) {
     final delta = node.delta;
-    if (delta == null) {
+    if (delta == null || node.type == 'code') {
       // Skip this node's content; recurse into children anyway.
       for (final child in node.children) {
         visit(child);
@@ -146,50 +106,33 @@ Future<bool> linkifyDocument(EditorState editorState) async {
     // the anchored kPhoneRegex. Substring phone detection is too
     // ambiguous for "in-progress tokens like '1234'" (would catch any
     // 4+ digit run — false positives everywhere).
-    {
-      final wholeMatch = kPhoneRegex.firstMatch(plain);
-      // kPhoneRegex has ^...$, so firstMatch == hasMatch: only when
-      // the entire plain text IS a phone. Reuse shouldLinkifyForMatch
-      // for the safety filters.
-      if (wholeMatch != null &&
-          wholeMatch.start == 0 &&
-          wholeMatch.end == plain.length &&
-          shouldLinkifyForMatch(delta, node, 0, plain.length)) {
-        transaction.formatText(node, 0, plain.length, {
-          AppFlowyRichTextKeys.href: 'tel:$plain',
-        });
-        any = true;
-      }
+    if (kPhoneRegex.hasMatch(plain) &&
+        shouldLinkifyForMatch(delta, node, 0, plain.length, plain.length)) {
+      transaction.formatText(node, 0, plain.length, {
+        AppFlowyRichTextKeys.href: 'tel:$plain',
+      });
+      any = true;
     }
 
     // ─── URL branch ────────────────────────────────────────────────
-    // kHrefRegex is NOT anchored — finds URL substrings inside any
-    // larger paragraph. Note: `RegExp.firstMatch` only accepts one
-    // positional arg (the string) in modern Dart, so we collect
-    // `allMatches` once per node and walk the matches in order.
-    final urlMatches = kHrefRegex.allMatches(plain).toList();
-    int searchFrom = 0;
-    for (final m in urlMatches) {
-      final start = m.start;
-      final end = m.end;
-      if (start < searchFrom) continue;
-      if (shouldLinkifyForMatch(delta, node, start, end)) {
+    // Every web address in the paragraph (http(s), www., a bare name.tld),
+    // found by the shared detector. A span is a whole word, so it is always
+    // bounded by whitespace or the paragraph's ends.
+    for (final span in findLinkSpans(plain)) {
+      if (shouldLinkifyForMatch(
+        delta,
+        node,
+        span.start,
+        span.end,
+        span.tokenEnd,
+      )) {
         transaction.formatText(
           node,
-          start,
-          end - start,
-          {AppFlowyRichTextKeys.href: m.group(0)},
+          span.start,
+          span.end - span.start,
+          {AppFlowyRichTextKeys.href: span.href},
         );
         any = true;
-        // Past the linkified run; do not re-scan inside it (matches
-        // rarely overlap a clean URL exactly, but defensively guard
-        // against re-matching inside an already-styled range).
-        searchFrom = end;
-      } else {
-        // Skipped (cursor inside / already linked / in-progress at
-        // EOD). Advance by one so a future match whose start is
-        // strictly past this one's start+1 can still be considered.
-        searchFrom = start + 1;
       }
     }
 

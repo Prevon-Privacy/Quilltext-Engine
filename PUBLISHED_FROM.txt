@@ -1,4 +1,4 @@
-source-hash: 4e56680bb0365fe1
-source-tree: 38780081236cd9594fdfe0af02f69d6a1adaf6d7
-source-commit: 3a2ca9d0d3a746f9f4f924001552fdc3038ac779
-published: 2026-11-28T12:30:11Z
+source-hash: fefcb0fa3ce834b8
+source-tree: 5fa36e058107fafb03c17b31ddd1c5856f5ed190
+source-commit: 94379f84a974d63950c9ef0cc00762e6ed219296
+published: 2026-11-30T05:48:36Z

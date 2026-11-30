@@ -47,6 +47,7 @@ export 'src/service/context_menu/built_in_context_menu_item.dart';
 export 'src/service/default_text_operations/format_rich_text_style.dart';
 export 'src/service/internal_key_event_handlers/copy_paste_handler.dart';
 export 'src/editor/editor_component/service/shortcuts/character/note_link_command.dart';
+export 'src/editor/editor_component/service/shortcuts/command/auto_link.dart';
 export 'src/editor/editor_component/service/shortcuts/command/linkify_plain_text.dart';
 export 'src/service/shortcut_event/key_mapping.dart';
 export 'src/service/shortcut_event/keybinding.dart';

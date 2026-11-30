@@ -2,6 +2,7 @@ import 'package:prevon_quilltext_engine/prevon_quilltext_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'auto_link.dart';
 import 'paste_lines.dart';
 import 'url_phone_regex.dart';
 
@@ -72,8 +73,13 @@ String? singleUrlOrNull(String? text) {
   if (t == null || t.isEmpty || RegExp(r'\s').hasMatch(t)) {
     return null;
   }
-  final m = kHrefRegex.firstMatch(t);
-  return (m != null && m.start == 0 && m.end == t.length) ? t : null;
+  final span = linkSpanEndingAt(t, t.length);
+  return (span != null &&
+          span.start == 0 &&
+          span.end == t.length &&
+          RegExp('^[a-z][a-z0-9+.-]*://', caseSensitive: false).hasMatch(t))
+      ? t
+      : null;
 }
 
 /// Removes the link from [url] at [offset] in [node] if it is still there
@@ -215,12 +221,9 @@ CommandShortcutEventHandler _pasteCommandHandler = (editorState) {
   return KeyEventResult.handled;
 };
 
-// _hrefRegex and _phoneRegex moved to `url_phone_regex.dart` so the
-// save-time linkifier in `linkify_plain_text.dart` can reuse the SAME
-// compiled regexes rather than fork them (drift risk). The aliases
-// below keep _pasteCommandHandler readable; the shared regexes are
-// `kHrefRegex` / `kPhoneRegex`.
-final RegExp _hrefRegex = kHrefRegex;
+// Web addresses come from `auto_link.dart` and the phone regex from
+// `url_phone_regex.dart`, shared with the save-time linkifier in
+// `linkify_plain_text.dart` so the paths cannot drift.
 final RegExp _phoneRegex = kPhoneRegex;
 
 extension on EditorState {
@@ -265,37 +268,30 @@ extension on EditorState {
         .split(pasteLineBreak)
         .map((paragraph) {
           Delta delta = Delta();
-          if (_hrefRegex.hasMatch(paragraph) ||
-              _phoneRegex.hasMatch(paragraph)) {
-            final match = _hrefRegex.firstMatch(paragraph) ??
-                _phoneRegex.firstMatch(paragraph);
-            if (match != null) {
-              int startPos = match.start;
-              int endPos = match.end;
-              final String? entity = match.group(0);
-              if (entity != null) {
-                /// insert the text before the link or phone
-                if (startPos > 0) {
-                  delta.insert(paragraph.substring(0, startPos));
-                }
-
-                /// insert the link or phone
-                delta.insert(
-                  paragraph.substring(startPos, endPos),
-                  attributes: {
-                    AppFlowyRichTextKeys.href:
-                        _phoneRegex.hasMatch(entity) ? 'tel:$entity' : entity,
-                  },
-                );
-
-                /// insert the text after the link or phone
-                if (endPos < paragraph.length) {
-                  delta.insert(paragraph.substring(endPos));
-                }
-              }
-            }
-          } else {
+          if (_phoneRegex.hasMatch(paragraph)) {
+            delta.insert(paragraph,
+                attributes: {AppFlowyRichTextKeys.href: 'tel:$paragraph'});
+            return delta;
+          }
+          // Every address in the paragraph becomes a link, not only the first.
+          final spans = findLinkSpans(paragraph);
+          if (spans.isEmpty) {
             delta.insert(paragraph, attributes: selectionAttributes);
+            return delta;
+          }
+          var at = 0;
+          for (final span in spans) {
+            if (span.start > at) {
+              delta.insert(paragraph.substring(at, span.start));
+            }
+            delta.insert(
+              paragraph.substring(span.start, span.end),
+              attributes: {AppFlowyRichTextKeys.href: span.href},
+            );
+            at = span.end;
+          }
+          if (at < paragraph.length) {
+            delta.insert(paragraph.substring(at));
           }
           return delta;
         })
@@ -314,10 +310,16 @@ extension on EditorState {
 
   Future<bool> maybeConvertToUrlOrPhone(String plainText) async {
     final selection = this.selection;
-    if (selection == null ||
-        !selection.isSingle ||
-        selection.isCollapsed ||
-        (!_hrefRegex.hasMatch(plainText) && !_phoneRegex.hasMatch(plainText))) {
+    if (selection == null || !selection.isSingle || selection.isCollapsed) {
+      return false;
+    }
+    // Only a clipboard that is JUST an address (or phone) becomes the link
+    // of the selected words; prose that contains one is pasted as text.
+    final isPhone = _phoneRegex.hasMatch(plainText);
+    final trimmed = plainText.trim();
+    final span = isPhone ? null : linkSpanEndingAt(trimmed, trimmed.length);
+    final whole = span != null && span.start == 0 && span.end == trimmed.length;
+    if (!isPhone && !whole) {
       return false;
     }
 
@@ -327,9 +329,8 @@ extension on EditorState {
     }
 
     final transaction = this.transaction;
-    final isPhone = _phoneRegex.hasMatch(plainText);
     transaction.formatText(node, selection.startIndex, selection.length, {
-      AppFlowyRichTextKeys.href: isPhone ? 'tel:$plainText' : plainText,
+      AppFlowyRichTextKeys.href: isPhone ? 'tel:$plainText' : span!.href,
     });
     await apply(transaction);
     return true;
