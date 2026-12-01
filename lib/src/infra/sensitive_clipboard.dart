@@ -85,26 +85,29 @@ class EditorSensitiveClipboard {
   static MethodChannel get _sensitiveChannel =>
       MethodChannel(sensitiveChannelName);
 
-  static Future<void> copy(String text, {Duration? timeout}) async {
+  /// Returns false when the copy was refused: on Android and iOS a failing sensitive channel never falls back to a plain write.
+  static Future<bool> copy(String text, {Duration? timeout}) async {
     _clearTimer?.cancel();
     _clearTimer = null;
-    await _setClipboardWithSensitiveFlag(text, timeout);
+    if (!await _setClipboardWithSensitiveFlag(text, timeout)) return false;
     _lastCopied = text;
     _armTimer(timeout);
+    return true;
   }
 
-  static Future<void> copyBytes(List<int> bytes, {Duration? timeout}) async {
+  static Future<bool> copyBytes(List<int> bytes, {Duration? timeout}) async {
     _clearTimer?.cancel();
     _clearTimer = null;
     final text = String.fromCharCodes(bytes);
-    await _setClipboardWithSensitiveFlag(text, timeout);
+    if (!await _setClipboardWithSensitiveFlag(text, timeout)) return false;
     _lastCopied = text;
     _armTimer(timeout);
+    return true;
   }
 
   /// Android sets the sensitive flag natively; iOS writes a local-only pasteboard item (no Universal Clipboard). Both carry a native
   /// expiry equal to the auto-clear delay, so the OS drops the text even when the Dart timer never fires (app suspended).
-  static Future<void> _setClipboardWithSensitiveFlag(
+  static Future<bool> _setClipboardWithSensitiveFlag(
       String text, Duration? timeout) async {
     if (_secureEnabled && (Platform.isAndroid || Platform.isIOS)) {
       try {
@@ -114,16 +117,17 @@ class EditorSensitiveClipboard {
           if (delay > Duration.zero)
             'expirySeconds': delay.inSeconds < 1 ? 1 : delay.inSeconds,
         });
-        return;
+        return true;
       } catch (e) {
+        // Refuse: a plain write would hand the secret to clipboard managers.
         if (kDebugMode) {
-          debugPrint(
-            '[SEC] Sensitive clipboard channel failed, falling back to standard clipboard: $e',
-          );
+          debugPrint('[SEC] Sensitive clipboard channel failed, copy refused: $e');
         }
+        return false;
       }
     }
     await Clipboard.setData(ClipboardData(text: text));
+    return true;
   }
 
   static Future<void> clear() async {

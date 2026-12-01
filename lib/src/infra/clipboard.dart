@@ -32,7 +32,7 @@ class AppFlowyClipboard {
     // context-menu copy/cut, link-menu copy). Routes through the editor's own
     // EditorSensitiveClipboard so the 60s auto-clear timer is armed and the
     // Android EXTRA_IS_SENSITIVE flag is set — never a bare Clipboard.setData write.
-    return EditorSensitiveClipboard.copy(text);
+    await EditorSensitiveClipboard.copy(text);
   }
 
   static Future<AppFlowyClipboardData> getData() async {
