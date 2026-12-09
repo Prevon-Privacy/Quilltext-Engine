@@ -225,6 +225,10 @@ with a 44dp touch band (selected / hovered only), width capped by the block, fol
 image_block_component/image_edit.dart. `PlatformExtension.debugMobileOverride` (tests only) makes the editor use the phone's selection
 service on a desktop host. Tests: `test/editor/block_component/{resizable_image,image_edit,image_actions}_test.dart`.
 
+PATCH 20: the `/` menu picks ONCE (lib/src/editor/selection_menu/selection_menu_widget.dart). Apple keyboards report one Return twice
+(newline action and "\n" insertion), and the second pick deleted at index -1 after the `/` was gone. `_deleteSlash` also deletes
+nothing when there is no `/`. Test: test/editor/selection_menu/slash_menu_apple_return_test.dart.
+
 PATCH 20: `QuoteBlockComponentBuilder(tint:)` — optional background wash for a quote that sets no colour of its own. Null keeps the
 original faint cyan (`0x1A00BCF0`), so `quote_block_tint_test.dart` is unchanged; the host app passes a theme colour. Test:
 `test/editor/block_component/quote_block_tint_param_test.dart`.

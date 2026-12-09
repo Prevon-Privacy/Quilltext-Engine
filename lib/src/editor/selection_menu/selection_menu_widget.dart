@@ -92,6 +92,11 @@ class SelectionMenuItem {
     } else if (deleteSlash) {
       deletedIndex = delta.toPlainText().substring(0, end).lastIndexOf('/');
     }
+    // PREVON PATCH 20: no `/` before the caret (already removed): delete
+    // nothing instead of asking for a delete at index -1.
+    if (deletedIndex < 0) {
+      return;
+    }
 
     // delete all the texts after '/' along with '/'
     final transaction = editorState.transaction
@@ -488,6 +493,8 @@ class _SelectionMenuWidgetState extends State<SelectionMenuWidget>
 
   bool _globalKeyHandlerAdded = false;
 
+  bool _picked = false;
+
   bool _onGlobalKey(KeyEvent event) {
     if (event.logicalKey != LogicalKeyboardKey.enter &&
         event.logicalKey != LogicalKeyboardKey.numpadEnter) {
@@ -777,9 +784,16 @@ class _SelectionMenuWidgetState extends State<SelectionMenuWidget>
   /// Runs the highlighted row's handler. Returns false when nothing is
   /// highlighted (empty result list).
   bool _selectHighlighted() {
+    // PREVON PATCH 20 (Apple): one Return arrives twice (iOS: performAction
+    // newline AND a "\n" insertion; macOS the same, other way round), both
+    // before this menu is disposed. A menu picks once.
+    if (_picked) {
+      return true;
+    }
     if (_selectedIndex < 0 || _selectedIndex >= _showingItems.length) {
       return false;
     }
+    _picked = true;
     _showingItems[_selectedIndex]
         .handler(widget.editorState, widget.menuService, context);
     return true;
