@@ -47,13 +47,16 @@ CommandShortcutEventHandler _convertToParagraphCommandHandler = (editorState) {
     ..insertNode(
       node.path,
       paragraphNode(
+        // A kind change, not a copy: the block and its children keep their ids.
+        id: node.id,
         attributes: {
           ParagraphBlockKeys.delta: delta.toJson(),
         },
         textDirection: textDirection,
-        children: node.children.map((e) => e.deepCopy()).toList(),
+        children: node.children.map((e) => e.copyWith(keepIds: true)).toList(),
       ),
       deepCopy: true,
+      keepIds: true,
     )
     ..deleteNode(node)
     ..afterSelection = transaction.beforeSelection;

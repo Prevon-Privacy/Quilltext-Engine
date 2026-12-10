@@ -27,6 +27,7 @@ class CollapsibleBlockKeys {
 }
 
 Node collapsibleNode({
+  String? id,
   String? text,
   Delta? delta,
   String? textDirection,
@@ -36,6 +37,7 @@ Node collapsibleNode({
 }) {
   return Node(
     type: CollapsibleBlockKeys.type,
+    id: id,
     attributes: {
       CollapsibleBlockKeys.delta:
           (delta ?? (Delta()..insert(text ?? ''))).toJson(),
@@ -147,12 +149,14 @@ bool wrapSelectionInCollapsible(EditorState editorState, Selection selection) {
   // A table is its own structure; keep it out of a fold-by-selection.
   if (nodes.any((n) => n.type == TableBlockKeys.type)) return false;
 
+  // A fold is a regroup, not a copy: the title takes the first line's id and every moved line keeps its own.
   final title = collapsibleNode(
+    id: first.id,
     delta: first.delta,
     textDirection: first.attributes[blockComponentTextDirection] as String?,
     children: [
-      ...first.children.map((c) => c.copyWith()),
-      ...nodes.skip(1).map((n) => n.copyWith()),
+      ...first.children.map((c) => c.copyWith(keepIds: true)),
+      ...nodes.skip(1).map((n) => n.copyWith(keepIds: true)),
     ],
   );
   final transaction = editorState.transaction

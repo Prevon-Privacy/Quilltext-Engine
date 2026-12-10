@@ -14,6 +14,7 @@ class ParagraphBlockKeys {
 }
 
 Node paragraphNode({
+  String? id,
   String? text,
   Delta? delta,
   String? textDirection,
@@ -22,6 +23,7 @@ Node paragraphNode({
 }) {
   return Node(
     type: ParagraphBlockKeys.type,
+    id: id,
     attributes: {
       ParagraphBlockKeys.delta:
           (delta ?? (Delta()..insert(text ?? ''))).toJson(),
