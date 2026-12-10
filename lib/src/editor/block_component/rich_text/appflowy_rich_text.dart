@@ -530,6 +530,7 @@ class _AppFlowyRichTextState extends State<AppFlowyRichText>
     TextSpan textSpan = getTextSpan(textInserts: textInserts);
     if (widget.textSpanDecorator != null) {
       textSpan = widget.textSpanDecorator!(textSpan);
+      textSpan = _restoreRunStyles(textSpan, textInserts);
     }
     textSpan = adjustTextSpan(textSpan);
     if (highlights != null && highlights.isNotEmpty) {
@@ -630,6 +631,79 @@ class _AppFlowyRichTextState extends State<AppFlowyRichText>
   // https://github.com/AppFlowy-IO/appflowy-editor/issues/819#issuecomment-2177833413
   // This is a workaround for the issue that
   //  the caret height of the text is not calculated correctly if the parent style is null.
+  /// PREVON PATCH: a block's text style (a heading's color, weight, size) is
+  /// laid over every run by [AppFlowyRichText.textSpanDecorator], which wiped
+  /// what the person picked for a run. This puts the run's own formatting back
+  /// on top. A ticked to-do keeps its block style: muting it is the point.
+  TextSpan _restoreRunStyles(
+    TextSpan root,
+    Iterable<TextInsert> textInserts,
+  ) {
+    final children = root.children;
+    if (children == null || widget.node.attributes['checked'] == true) {
+      return root;
+    }
+    final runs = <(int, TextStyle)>[];
+    var end = 0;
+    for (final insert in textInserts) {
+      end += insert.length;
+      runs.add((end, _ownRunStyle(insert.attributes)));
+    }
+    if (runs.isEmpty) return root;
+    // Spans are a flat run over the text; a link may split one insert into
+    // several, so match by offset rather than by index.
+    var offset = 0;
+    var run = 0;
+    final out = <InlineSpan>[];
+    for (final child in children) {
+      if (child is! TextSpan || child.text == null) {
+        out.add(child);
+        offset += child.toPlainText().length;
+        continue;
+      }
+      while (run < runs.length - 1 && offset >= runs[run].$1) {
+        run++;
+      }
+      offset += child.text!.length;
+      out.add(
+        TextSpan(
+          text: child.text,
+          children: child.children,
+          style: (child.style ?? const TextStyle()).merge(runs[run].$2),
+          recognizer: child.recognizer,
+          mouseCursor: child.mouseCursor,
+          onEnter: child.onEnter,
+          onExit: child.onExit,
+          semanticsLabel: child.semanticsLabel,
+        ),
+      );
+    }
+    return TextSpan(style: root.style, children: out);
+  }
+
+  /// Only what [attributes] themselves ask for, never the base text style.
+  TextStyle _ownRunStyle(Attributes? attributes) {
+    if (attributes == null) return const TextStyle();
+    if (attributes.transparent == true) {
+      return const TextStyle(color: Colors.transparent);
+    }
+    // A note/folder link is tinted by its target in [_applyLinkLook].
+    final isLink = noteFolderLinkTarget(attributes) != null;
+    return TextStyle(
+      color: isLink
+          ? null
+          : attributes.color ??
+              (attributes.href != null
+                  ? textStyleConfiguration.href.color
+                  : null),
+      fontWeight: attributes.bold == true
+          ? textStyleConfiguration.bold.fontWeight
+          : null,
+      fontFamily: attributes.fontFamily,
+      fontSize: attributes.fontSize,
+    );
+  }
+
   TextSpan adjustTextSpan(TextSpan textSpan) {
     if (textSpan.style == null && textSpan.children != null) {
       double height = 0.0;
