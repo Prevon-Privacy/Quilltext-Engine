@@ -28,6 +28,8 @@ CommandShortcutEventHandler _copyCommandHandler = (editorState) {
   final nodes = editorState.getSelectedNodes(
     selection: selection,
   );
+  // The rich twin: the blocks as the editor holds them, so a paste into another note keeps every format (see AppFlowyClipboard).
+  final rich = [for (final n in nodes) n.copyWith()];
   final document = Document.blank()..insert([0], nodes);
   final html = documentToHTML(document);
 
@@ -35,6 +37,7 @@ CommandShortcutEventHandler _copyCommandHandler = (editorState) {
     await AppFlowyClipboard.setData(
       text: text.isEmpty ? null : text,
       html: html.isEmpty ? null : html,
+      nodes: rich,
     );
   }();
 

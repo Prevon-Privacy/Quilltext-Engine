@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -38,15 +36,32 @@ class SelectionGestureDetector extends StatefulWidget {
 }
 
 class SelectionGestureDetectorState extends State<SelectionGestureDetector> {
-  bool _isDoubleTap = false;
-  Timer? _doubleTapTimer;
-  int _tripleTabCount = 0;
-  Timer? _tripleTabTimer;
+  /// PREVON PATCH 25: multi-taps are timed by the clock the pointer events
+  /// carry, never by a Timer (a busy frame delays a Timer-ended window but not
+  /// the finger), and a second click far from the first is a new click, not a
+  /// double click. Same rules as the touch detector.
+  int _tapCount = 0;
+  Offset? _lastTapAt;
+  Duration? _lastDownAt;
+  Duration? _thisDownAt;
+  final Stopwatch _fallbackClock = Stopwatch()..start();
 
-  final kTripleTapTimeout = const Duration(milliseconds: 500);
+  static const double kDoubleTapSlop = 48;
+  static const Duration kMultiTapTimeout = Duration(milliseconds: 400);
+
+  Duration _stampOf(PointerEvent e) =>
+      e.timeStamp == Duration.zero ? _fallbackClock.elapsed : e.timeStamp;
 
   @override
   Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _thisDownAt = _stampOf(e),
+      child: _gestures(),
+    );
+  }
+
+  Widget _gestures() {
     return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
       gestures: {
@@ -99,48 +114,28 @@ class SelectionGestureDetectorState extends State<SelectionGestureDetector> {
     );
   }
 
-  void _tapDownDelegate(TapDownDetails tapDownDetails) {
-    if (_tripleTabCount == 2) {
-      _tripleTabCount = 0;
-      _tripleTabTimer?.cancel();
-      _tripleTabTimer = null;
-      if (widget.onTripleTapDown != null) {
-        widget.onTripleTapDown!(tapDownDetails);
-      }
-    } else if (_isDoubleTap) {
-      _isDoubleTap = false;
-      _doubleTapTimer?.cancel();
-      _doubleTapTimer = null;
-      if (widget.onDoubleTapDown != null) {
-        widget.onDoubleTapDown!(tapDownDetails);
-      }
-      _tripleTabCount++;
+  void _tapDownDelegate(TapDownDetails details) {
+    final now = _thisDownAt ?? _fallbackClock.elapsed;
+    _thisDownAt = null;
+    final lastAt = _lastDownAt;
+    final lastPos = _lastTapAt;
+    _lastDownAt = now;
+    _lastTapAt = details.globalPosition;
+    final continues = lastAt != null &&
+        lastPos != null &&
+        now >= lastAt &&
+        now - lastAt <= kMultiTapTimeout &&
+        (details.globalPosition - lastPos).distance <= kDoubleTapSlop;
+    if (!continues) _tapCount = 0;
+    _tapCount++;
+    if (_tapCount == 2) {
+      widget.onDoubleTapDown?.call(details);
+    } else if (_tapCount == 3) {
+      _tapCount = 0;
+      widget.onTripleTapDown?.call(details);
     } else {
-      if (widget.onTapDown != null) {
-        widget.onTapDown!(tapDownDetails);
-      }
-
-      _isDoubleTap = true;
-      _doubleTapTimer?.cancel();
-      _doubleTapTimer = Timer(kDoubleTapTimeout, () {
-        _isDoubleTap = false;
-        _doubleTapTimer = null;
-      });
-
-      _tripleTabCount = 1;
-      _tripleTabTimer?.cancel();
-      _tripleTabTimer = Timer(kTripleTapTimeout, () {
-        _tripleTabCount = 0;
-        _tripleTabTimer = null;
-      });
+      widget.onTapDown?.call(details);
     }
-  }
-
-  @override
-  void dispose() {
-    _doubleTapTimer?.cancel();
-    _tripleTabTimer?.cancel();
-    super.dispose();
   }
 }
 

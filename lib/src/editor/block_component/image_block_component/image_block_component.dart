@@ -276,6 +276,7 @@ class ImageBlockComponentWidgetState extends State<ImageBlockComponentWidget>
       canMoveDown: parent != null && index < parent.children.length - 1,
       canOpen: viewerProvider != null,
       canScanText: _hasScanner(),
+      src: widget.node.attributes[ImageBlockKeys.url] as String?,
     );
   }
 

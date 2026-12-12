@@ -9,7 +9,9 @@
 //   * `http(s)://host[:port][/path|?query|#frag]` or `ftp://...`
 //     (host: a dotted name, an IPv4 address, or `localhost`),
 //   * `www.host...`, or
-//   * a bare `name.tld` whose tld is on the list below (lowercase).
+//   * a bare `name.tld` whose tld is on the list below (any letter case; the
+//     word-like country tlds `in it id no at be my is nu` only with a path,
+//     kept conservative on purpose: `ok.it/was` is an address, `ok.it` is not).
 // File names (`notes.txt`, `build.sh`), versions (`v1.2`), `e.g.` and a
 // sentence typed without its space (`home.It`) are not links.
 
@@ -135,15 +137,21 @@ const _bareTlds = {
 };
 
 const _openers = '([{<"\'“‘';
-const _sentenceEnd = '.,;:!?\'"”’>';
+// Sentence punctuation after an address, Latin and CJK (a Chinese or Japanese sentence has no space after the link).
+const _sentenceEnd = '.,;:!?\'"”’>…。，、；：！？」』】》〉）';
 const _closers = {')': '(', ']': '[', '}': '{'};
 
-// Longer "words" are never addresses, and the cap keeps a megabyte of `)`
-// from costing quadratic time in the bracket balance below.
-const _maxToken = 2048;
+// Longer "words" are never addresses. Real ones run long: a store's share or
+// search link (Amazon's sponsored and search links carry base64 query blobs)
+// easily passes 2000 characters, and browsers allow far more. The bracket
+// balance below is linear, so a big cap costs nothing.
+const _maxToken = 32768;
 
 final _token = RegExp(r'\S+');
 final _scheme = RegExp(r'^(?:https?|ftp)://', caseSensitive: false);
+// Country domains that are also common words or short names. Alone (`amazon.in`) they stay prose, but with a path after the host
+// (`amazon.in/dp/B0...`, `amzn.in/d/x`) a word and a slash is an address. File extensions (`sh`, `py`, `md`, `rs`, `so`, `pl`) never.
+const _pathTlds = {'in', 'it', 'id', 'no', 'at', 'be', 'my', 'is', 'nu'};
 final _hostPart = RegExp(r'^([^/?#:@\s]+)(?::(\d{1,5}))?(?:[/?#]\S*)?$');
 final _label =
     RegExp(r'^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$', unicode: true);
@@ -153,12 +161,24 @@ final _ipv4 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
 
 bool _isSpace(String c) => c.trim().isEmpty;
 
-bool _validName(String host, {required bool anyTld}) {
+bool _validName(String host, {required bool anyTld, bool hasPath = false}) {
   final labels = host.split('.');
   if (labels.length < 2 || !labels.every(_label.hasMatch)) return false;
   final tld = labels.last;
-  return anyTld ? _anyTld.hasMatch(tld) : _bareTlds.contains(tld);
+  if (anyTld) return _anyTld.hasMatch(tld);
+  // Hosts are case-insensitive: every list check uses the lowercase tld
+  // (`Example.Com`, `Amazon.COM/dp/x`). One shape stays prose: a Capitalised
+  // WORD-LIKE tld (`home.It/was`) is a sentence typed without its space.
+  final lower = tld.toLowerCase();
+  if (_bareTlds.contains(lower)) return true;
+  final capitalised = tld.length > 1 &&
+      tld != lower &&
+      tld.substring(1) == lower.substring(1);
+  return hasPath && !capitalised && _pathTlds.contains(lower);
 }
+
+/// A `/` right after the host with something after it: `host.tld/x`.
+final _hostThenPath = RegExp(r'^[^/?#\s]+/[^\s/]');
 
 String? _hrefFor(String candidate) {
   final scheme = _scheme.firstMatch(candidate);
@@ -172,7 +192,9 @@ String? _hrefFor(String candidate) {
     return ok ? candidate : null;
   }
   final www = host.toLowerCase().startsWith('www.');
-  return _validName(host, anyTld: www) ? 'https://$candidate' : null;
+  final named = _validName(host,
+      anyTld: www, hasPath: _hostThenPath.hasMatch(rest));
+  return named ? 'https://$candidate' : null;
 }
 
 LinkSpan? _spanOfToken(String text, int tokenStart, int tokenEnd) {
@@ -180,6 +202,24 @@ LinkSpan? _spanOfToken(String text, int tokenStart, int tokenEnd) {
   var s = tokenStart;
   while (s < tokenEnd && _openers.contains(text[s])) {
     s++;
+  }
+  // CJK text has no space around an address: `訪問www.a.com，然後`. An address
+  // that starts right after CJK letters starts at its own scheme or `www.`, and
+  // an address never runs on into CJK punctuation or an ideograph run in its
+  // path (`https://a.com/x，然後`).
+  final start = _addressStartAfterCjk(text, s, tokenEnd);
+  if (start != null) s = start;
+  final limit = _cjkCut(text, s, tokenEnd);
+  final fullEnd = tokenEnd;
+  tokenEnd = limit;
+  // Brackets in the candidate, counted ONCE and kept up to date as the tail is
+  // peeled (a megabyte of `)` must not cost quadratic time).
+  final balance = <String, int>{};
+  for (var i = s; i < tokenEnd; i++) {
+    final ch = text[i];
+    if (_closers.containsKey(ch) || _closers.containsValue(ch)) {
+      balance[ch] = (balance[ch] ?? 0) + 1;
+    }
   }
   var e = tokenEnd;
   while (e > s) {
@@ -189,10 +229,10 @@ LinkSpan? _spanOfToken(String text, int tokenStart, int tokenEnd) {
     } else if (_closers.containsKey(c)) {
       // A closer that nothing in the address opened belongs to the sentence
       // "(see https://a.com/x)", but "https://a.com/f_(x)" keeps its own.
-      final inner = text.substring(s, e);
-      final closes = c.allMatches(inner).length;
-      final opens = _closers[c]!.allMatches(inner).length;
+      final closes = balance[c] ?? 0;
+      final opens = balance[_closers[c]!] ?? 0;
       if (closes > opens) {
+        balance[c] = closes - 1;
         e--;
       } else {
         break;
@@ -203,7 +243,51 @@ LinkSpan? _spanOfToken(String text, int tokenStart, int tokenEnd) {
   }
   if (e <= s) return null;
   final href = _hrefFor(text.substring(s, e));
-  return href == null ? null : LinkSpan(s, e, tokenEnd, href);
+  return href == null ? null : LinkSpan(s, e, fullEnd, href);
+}
+
+bool _isCjkLetter(int u) =>
+    (u >= 0x3040 && u <= 0x30FF) ||
+    (u >= 0x3400 && u <= 0x4DBF) ||
+    (u >= 0x4E00 && u <= 0x9FFF) ||
+    (u >= 0xAC00 && u <= 0xD7AF) ||
+    (u >= 0xF900 && u <= 0xFAFF);
+
+bool _isCjkPunct(int u) =>
+    u == 0x2026 ||
+    (u >= 0x3001 && u <= 0x303F && !(u >= 0x3005 && u <= 0x3007)) ||
+    (u >= 0xFF01 && u <= 0xFF0F) ||
+    (u >= 0xFF1A && u <= 0xFF20) ||
+    (u >= 0xFF3B && u <= 0xFF40) ||
+    (u >= 0xFF5B && u <= 0xFF65);
+
+final _addressHead = RegExp(r'(?:https?|ftp)://|www\.', caseSensitive: false);
+
+/// Where an address begins when CJK letters run straight into it, else null.
+int? _addressStartAfterCjk(String text, int s, int end) {
+  if (s >= end || _isCjkLetter(text.codeUnitAt(s)) == false) return null;
+  for (final m in _addressHead.allMatches(text.substring(s, end))) {
+    final at = s + m.start;
+    if (at > s && _isCjkLetter(text.codeUnitAt(at - 1))) return at;
+  }
+  return null;
+}
+
+/// Where the address ends at the latest: the first CJK punctuation, or the
+/// first CJK letter once the path, query or fragment has begun (a host may be
+/// an internationalised name, a path never carries bare ideographs).
+int _cjkCut(String text, int s, int end) {
+  var inPath = false;
+  var from = s;
+  final scheme = _scheme.firstMatch(text.substring(s, end));
+  if (scheme != null) from += scheme.end;
+  for (var i = from; i < end; i++) {
+    final u = text.codeUnitAt(i);
+    if (_isCjkPunct(u)) return i;
+    if (u == 0x2F || u == 0x3F || u == 0x23) inPath = true;
+    if (inPath && _isCjkLetter(u)) return i;
+  }
+  return end;
 }
 
 /// Every web address in [text], in order, never overlapping.

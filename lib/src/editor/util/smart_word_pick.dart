@@ -42,9 +42,38 @@ bool _isWordChar(int unit) {
     return false;
   }
   if (unit >= 0x2000 && unit <= 0x206F) return unit == 0x2060;
-  if (unit >= 0x3001 && unit <= 0x303F) return false; // CJK punctuation
-  return true;
+  if (unit >= 0x3001 && unit <= 0x303F) {
+    return unit >= 0x3005 && unit <= 0x3007; // CJK punctuation, but 々 〆 〇 are letters
+  }
+  return !_isPunctuation(unit);
 }
+
+/// Punctuation outside ASCII that people type all the time: Latin-1 (¿ ¡ « » §), Hebrew and Arabic marks, and the full-width forms
+/// Chinese, Japanese and Korean keyboards produce (，？！：；（）). Treating those as letters made a tap on a comma select the comma.
+bool _isPunctuation(int u) =>
+    u == 0xA1 ||
+    u == 0xA7 ||
+    u == 0xA9 || // ©
+    u == 0xAB ||
+    u == 0xB0 || // °
+    u == 0xB6 ||
+    u == 0xB7 ||
+    u == 0xBB ||
+    u == 0xBF ||
+    u == 0xD7 || // ×
+    u == 0xF7 || // ÷
+    u == 0x5BE ||
+    u == 0x5C3 ||
+    u == 0x5F3 ||
+    u == 0x5F4 ||
+    u == 0x60C ||
+    u == 0x61B ||
+    u == 0x61F ||
+    u == 0x6D4 ||
+    (u >= 0xFF01 && u <= 0xFF0F) ||
+    (u >= 0xFF1A && u <= 0xFF20) ||
+    (u >= 0xFF3B && u <= 0xFF40 && u != 0xFF3F) ||
+    (u >= 0xFF5B && u <= 0xFF65);
 
 bool _holdsWordChar(String text, TextRange r) {
   for (var i = r.start; i < r.end && i < text.length; i++) {

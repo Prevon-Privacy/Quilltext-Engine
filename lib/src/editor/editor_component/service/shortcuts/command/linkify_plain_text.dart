@@ -30,6 +30,9 @@ import 'url_phone_regex.dart';
 /// "did the linkifier change anything" signal for tests and for the
 /// "only write scratchpadLastActivityAt if work happened" future hook.
 ///
+/// [recordUndo] false keeps the pass out of the undo stack (the on-open pass:
+/// Undo must never be "unlink the addresses I never touched").
+///
 /// The function deliberately runs as a single `editorState.transaction`
 /// + one `apply(...)` call rather than one transaction per match — a
 /// burst of N URLs in a buffer becomes one undo step + one rebuild,
@@ -40,7 +43,14 @@ import 'url_phone_regex.dart';
 /// nested child paragraph is linkified identically to one at the top
 /// level. Container parents with their own non-text delta (e.g. image
 /// nodes) are skipped — `node.delta` is null on those.
-Future<bool> linkifyDocument(EditorState editorState) async {
+Future<bool> linkifyDocument(
+  EditorState editorState, {
+  bool recordUndo = true,
+
+  /// The links are shown but are not a change the person made: a host must not
+  /// save, stamp or sync the note because of them (see [ApplyOptions]).
+  bool inMemoryUpdate = false,
+}) async {
   final doc = editorState.document;
 
   // Resolve the cursor's (path, offset-within-block) once for cheap
@@ -146,7 +156,13 @@ Future<bool> linkifyDocument(EditorState editorState) async {
   }
 
   if (any) {
-    await editorState.apply(transaction);
+    await editorState.apply(
+      transaction,
+      options: ApplyOptions(
+        recordUndo: recordUndo,
+        inMemoryUpdate: inMemoryUpdate,
+      ),
+    );
   }
   return any;
 }

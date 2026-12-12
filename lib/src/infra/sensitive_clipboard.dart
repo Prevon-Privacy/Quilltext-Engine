@@ -39,7 +39,29 @@ class EditorSensitiveClipboard {
   /// The text this class last put on the clipboard; the timer only clears when
   /// the clipboard still holds it, so a later copy (text, or an image or file
   /// that reads back as no text) is never wiped.
-  static String? _lastCopied;
+  static String? _owned;
+
+  /// Bumps on EVERY change of what we own (a copy, a wipe, losing the board to
+  /// something newer). The editor's rich twin remembers the number it was made
+  /// under and is dropped the moment it differs, so identical text copied later
+  /// elsewhere can never revive a rich copy older than a wipe.
+  /// Called when the text is wiped or lost to something newer, so the rich twin
+  /// leaves memory with it (the auto-clear and a lock wipe both end here).
+  static void Function()? onOwnershipLost;
+
+  static int get ownershipGeneration => _generation;
+  static int _generation = 0;
+
+  static String? get _lastCopied => _owned;
+  static set _lastCopied(String? v) {
+    _owned = v;
+    _generation++;
+    if (v == null) onOwnershipLost?.call();
+  }
+
+  /// The text this class still owns on the clipboard (null once it cleared it or something newer replaced it). The editor's rich
+  /// clipboard trusts its in-memory twin only while this equals the clipboard's text.
+  static String? get lastCopiedText => _lastCopied;
 
   static Future<void> _clearIfStillOurs() async {
     _clearTimer = null;

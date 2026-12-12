@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -64,12 +66,29 @@ class MobileSelectionGestureDetectorState
   Duration? _lastUpAt; // when the previous tap lifted
   Duration? _thisUpAt; // when the tap being delivered lifted
 
-  /// Synthetic events (tests, injected input) carry no stamp: a real monotonic
-  /// clock stands in for them.
-  final Stopwatch _fallbackClock = Stopwatch()..start();
+  /// Synthetic events (tests, injected input) carry no stamp (zero). For them
+  /// alone the sequence is timed by a Timer instead: a tap opens a window of
+  /// [kMobileDoubleTapTimeout] that then closes the sequence, so a pause is a
+  /// pause on any clock a test or tool drives. (A wall-clock stopwatch never
+  /// moved while the test clock did, and read every pause as no pause.) Real
+  /// touches always carry a stamp and never use this Timer.
+  Timer? _syntheticWindow;
 
-  Duration _stampOf(PointerEvent e) =>
-      e.timeStamp == Duration.zero ? _fallbackClock.elapsed : e.timeStamp;
+  Duration _stampOf(PointerEvent e) => e.timeStamp;
+
+  @override
+  void dispose() {
+    _syntheticWindow?.cancel();
+    super.dispose();
+  }
+
+  /// A hold is not a tap: whatever tap sequence was running ends with it, so a
+  /// tap after a long press starts over as a single tap.
+  void _endTapSequence() {
+    _tapCount = 0;
+    _lastUpAt = null;
+    _lastTapAt = null;
+  }
 
   /// A deliberate double tap lands within a fingertip of the first tap.
   static const double kMobileDoubleTapSlop = 48;
@@ -123,7 +142,10 @@ class MobileSelectionGestureDetectorState
           () => GateAwareLongPressGestureRecognizer(), // PREVON PATCH 11
           (recognizer) {
             recognizer
-              ..onLongPressStart = widget.onLongPressStart
+              ..onLongPressStart = (d) {
+                _endTapSequence();
+                widget.onLongPressStart?.call(d);
+              }
               ..onLongPressEnd = widget.onLongPressEnd
               ..onLongPressMoveUpdate = widget.onLongPressMoveUpdate
               ..onLongPressCancel = widget.onLongPressCancel;
@@ -145,8 +167,13 @@ class MobileSelectionGestureDetectorState
   }
 
   void _tapDownDelegate(TapUpDetails tapDownDetails) {
-    final now = _thisUpAt ?? _fallbackClock.elapsed;
+    final now = _thisUpAt ?? Duration.zero;
     _thisUpAt = null;
+    _syntheticWindow?.cancel();
+    _syntheticWindow = null;
+    if (now == Duration.zero) {
+      _syntheticWindow = Timer(kMobileDoubleTapTimeout, _endTapSequence);
+    }
     final lastAt = _lastUpAt;
     final lastPos = _lastTapAt;
     _lastUpAt = now;

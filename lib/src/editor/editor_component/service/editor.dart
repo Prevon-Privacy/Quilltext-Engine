@@ -340,6 +340,17 @@ class _AppFlowyEditorState extends State<AppFlowyEditor> {
     _autoLinkSub?.cancel();
     _autoLinkSub = want ? attachAutoLinkWatcher(editorState) : null;
     _autoLinkFor = want ? editorState : null;
+    if (want) {
+      // Words typed before this build (or by an older one) that are web addresses but were never linked: link them once, now,
+      // outside the undo stack. A word the caret is still inside is left alone (see linkifyDocument).
+      final state = editorState;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_autoLinkFor, state)) {
+          // In memory: opening a note must never save it or bump its time.
+          linkifyDocument(state, recordUndo: false, inMemoryUpdate: true);
+        }
+      });
+    }
   }
 
   @override

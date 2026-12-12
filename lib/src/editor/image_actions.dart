@@ -78,6 +78,10 @@ enum ImageMenuChoice {
 
   /// Read the words in the picture on this device ([ImageTextScanner]).
   scanText,
+
+  /// Send the picture to another app. The host does it itself (it needs the stored file); the
+  /// fork changes nothing in the document.
+  share,
 }
 
 /// What the host needs to draw the menu: the current state of the image and
@@ -92,6 +96,7 @@ class ImageMenuRequest {
     required this.canMoveDown,
     required this.canOpen,
     this.canScanText = false,
+    this.src,
   });
 
   /// False in a read-only note: the host shows only "open".
@@ -112,6 +117,10 @@ class ImageMenuRequest {
 
   /// The host can read text from this picture (an [ImageTextScanner] is provided).
   final bool canScanText;
+
+  /// The image block's own `url` (an attachment link, a file or a web address), so the host can
+  /// send the picture; null when the block has none.
+  final String? src;
 }
 
 abstract interface class ImageActions {

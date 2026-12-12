@@ -624,6 +624,8 @@ void _applyImageChoice(
       removeImage(editorState, node);
     case ImageMenuChoice.scanText:
       _scanImageText(editorState, hit);
+    case ImageMenuChoice.share:
+      break; // the host sends the picture itself; the document does not change
   }
 }
 

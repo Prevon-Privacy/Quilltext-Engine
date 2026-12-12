@@ -218,5 +218,73 @@ void main() {
       s.selection = Selection.collapsed(Position(path: [0], offset: 3));
       expect(await linkifyDocument(s), isTrue);
     });
+
+    test('links shown on open are an in-memory update a host must not save',
+        () async {
+      final s = _state('see www.a.org now');
+      s.selection = null;
+      final seen = <bool>[];
+      final sub = s.transactionStream.listen((e) => seen.add(e.$3.inMemoryUpdate));
+      expect(
+        await linkifyDocument(s, recordUndo: false, inMemoryUpdate: true),
+        isTrue,
+      );
+      await _settle();
+      await sub.cancel();
+      expect(seen, isNotEmpty);
+      expect(seen.every((m) => m), isTrue);
+      expect(_hrefAt(s, 4), 'https://www.a.org');
+    });
+
+    test('a note with nothing to link applies no transaction at all',
+        () async {
+      final s = _state('nothing here');
+      s.selection = null;
+      var count = 0;
+      final sub = s.transactionStream.listen((_) => count++);
+      expect(await linkifyDocument(s, recordUndo: false, inMemoryUpdate: true),
+          isFalse);
+      await _settle();
+      await sub.cancel();
+      expect(count, 0);
+    });
+  });
+
+  group('CJK text and letter case', () {
+    test('the path stops at CJK punctuation or an ideograph run', () {
+      expect(_linked('https://a.com/x，然後'), ['https://a.com/x']);
+      expect(_linked('https://a.com/x然後'), ['https://a.com/x']);
+      expect(_linked('https://a.com/x?q=1。次'), ['https://a.com/x?q=1']);
+    });
+
+    test('a www host straight after CJK text is linked', () {
+      expect(_linked('訪問www.a.com，然後'), ['www.a.com']);
+      expect(_linked('請看https://a.com/x」'), ['https://a.com/x']);
+    });
+
+    test('an internationalised host keeps its own ideographs', () {
+      expect(_linked('https://例え.jp/x'), ['https://例え.jp/x']);
+    });
+
+    test('host matching ignores letter case; word-like tlds still need a path',
+        () {
+      expect(_linked('Amazon.IN/dp/x'), ['Amazon.IN/dp/x']);
+      expect(_linked('Example.COM'), ['Example.COM']);
+      expect(_linked('Example.Com'), ['Example.Com']);
+      expect(_linked('Amazon.COM/dp/x'), ['Amazon.COM/dp/x']);
+      expect(_linked('www.Amazon.com'), ['www.Amazon.com']);
+      expect(_linked('README.MD'), isEmpty);
+      expect(_linked('v1.2.3'), isEmpty);
+      expect(_linked('a@b.com'), isEmpty);
+      expect(_linked('notes.txt'), isEmpty);
+      expect(_linked('see amazon.in/dp/B0123?ref=x.'), ['amazon.in/dp/B0123?ref=x']);
+      expect(_linked('amzn.to/3abc'), ['amzn.to/3abc']);
+      expect(_linked('(amazon.com/dp/x)'), ['amazon.com/dp/x']);
+      expect(_linked('https://www.amazon.com/s?k=a+b&ref=nb_sb'),
+          ['https://www.amazon.com/s?k=a+b&ref=nb_sb']);
+      expect(_linked('Amazon.IN'), isEmpty);
+      expect(_linked('home.It/was'), isEmpty); // a sentence with no space
+      expect(_linked('ok.it was'), isEmpty);
+    });
   });
 }

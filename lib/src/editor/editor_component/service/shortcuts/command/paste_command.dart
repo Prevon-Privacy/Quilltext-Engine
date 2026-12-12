@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:prevon_quilltext_engine/prevon_quilltext_engine.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -161,13 +163,24 @@ Future<bool> _pasteClipboardMedia(
 }
 
 CommandShortcutEventHandler _pasteCommandHandler = (editorState) {
+  if (editorState.selection == null) {
+    return KeyEventResult.ignored;
+  }
+  unawaited(pasteFromClipboard(editorState));
+  return KeyEventResult.handled;
+};
+
+/// THE paste: the keyboard shortcut, the context menu and the touch toolbar all land here, so they can never disagree.
+/// Order of preference: a picture on the clipboard, the editor's own rich copy (every format, from another note or this one), HTML,
+/// then plain text (web addresses become links, see `auto_link.dart`).
+Future<void> pasteFromClipboard(EditorState editorState) async {
   final selection = editorState.selection;
   if (selection == null) {
-    return KeyEventResult.ignored;
+    return;
   }
   final start = selection.normalized.start;
 
-  () async {
+  {
     final data = await AppFlowyClipboard.getData();
     final text = data.text;
     final html = data.html;
@@ -176,7 +189,17 @@ CommandShortcutEventHandler _pasteCommandHandler = (editorState) {
     }
     final url = singleUrlOrNull(text);
     var pasted = false;
-    if (html != null && html.isNotEmpty) {
+    final rich = data.richNodes;
+    // A clipboard that is just one web address keeps the plain road: over selected words it makes them the link's text.
+    if (rich != null && rich.isNotEmpty && url == null) {
+      try {
+        pasted = await editorState.pasteRichNodes(rich);
+      } catch (_) {
+        // A rich paste that fails falls back to the HTML or plain text below.
+        pasted = false;
+      }
+    }
+    if (!pasted && html != null && html.isNotEmpty) {
       // if the html is pasted successfully, then return
       // otherwise, paste the plain text
       try {
@@ -216,10 +239,8 @@ CommandShortcutEventHandler _pasteCommandHandler = (editorState) {
     if (landed && linked) {
       listener(editorState, node, start.offset, url.length, url);
     }
-  }();
-
-  return KeyEventResult.handled;
-};
+  }
+}
 
 // Web addresses come from `auto_link.dart` and the phone regex from
 // `url_phone_regex.dart`, shared with the save-time linkifier in
@@ -227,6 +248,34 @@ CommandShortcutEventHandler _pasteCommandHandler = (editorState) {
 final RegExp _phoneRegex = kPhoneRegex;
 
 extension on EditorState {
+  /// Pastes blocks copied by this editor (see [AppFlowyClipboard.setData]) with every format intact. Fresh nodes are built on
+  /// every call, so one copy can be pasted any number of times.
+  Future<bool> pasteRichNodes(List<Map<String, Object>> json) async {
+    final nodes = [for (final j in json) Node.fromJson(j)];
+    if (nodes.isEmpty) {
+      return false;
+    }
+    if (nodes.length > 1) {
+      await pasteMultiLineNodes(nodes);
+    } else if (nodes.first.delta != null) {
+      await pasteSingleLineNode(nodes.first);
+    } else {
+      // One block with no text of its own (a table, a divider): it goes in as its own block.
+      final selection = await deleteSelectionIfNeeded();
+      final node = selection == null ? null : getNodeAtPath(selection.start.path);
+      if (node == null) {
+        return false;
+      }
+      final replace =
+          node.type == ParagraphBlockKeys.type && node.delta?.isEmpty == true;
+      final transaction = this.transaction
+        ..insertNode(replace ? node.path : node.path.next, nodes.first);
+      if (replace) transaction.deleteNode(node);
+      await apply(transaction);
+    }
+    return true;
+  }
+
   Future<bool> pasteHtml(String html) async {
     final nodes = splitLineBreaks(htmlToDocument(html).root.children.toList());
     // remove the front and back empty line
