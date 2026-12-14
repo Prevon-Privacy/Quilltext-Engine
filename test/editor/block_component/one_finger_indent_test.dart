@@ -154,7 +154,8 @@ void main() {
 
     // Superseded 2026-11-05 (was: "swipe from the far edge indents even with caret"): the screen edge belongs to the system back gesture
     // (Android's inward edge swipe, iOS's 20pt interactive pop), so a swipe from there must not also indent. Same scenario, new outcome.
-    testWidgets('$platform: swipe from the far edge does NOT indent the caret row (the edge is the system back gesture)',
+    testWidgets(
+        '$platform: swipe from the far edge does NOT indent the caret row (the edge is the system back gesture)',
         (tester) async {
       debugDefaultTargetPlatformOverride = platform;
       try {
@@ -163,8 +164,10 @@ void main() {
         await tester.pumpAndSettle();
         final y = _center(state, [1]).dy;
         await _swipe(tester, Offset(8, y), 90);
-        expect(state.getNodeAtPath([0, 0]), isNull, reason: 'nothing was nested under the first row');
-        expect(state.getNodeAtPath([1])?.delta?.toPlainText(), 'two', reason: 'the row stayed where it was');
+        expect(state.getNodeAtPath([0, 0]), isNull,
+            reason: 'nothing was nested under the first row');
+        expect(state.getNodeAtPath([1])?.delta?.toPlainText(), 'two',
+            reason: 'the row stayed where it was');
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -214,6 +217,31 @@ void main() {
       await _drag(tester, _center(state, [1]), [30, 60, 100, 70, 30]);
       expect(state.getNodeAtPath([0, 0])?.delta?.toPlainText(), 'b',
           reason: 'still one level in, not walked back to the root');
+    });
+
+    testWidgets(
+        'a press held past the long-press time then dragged does not indent',
+        (tester) async {
+      final state = await _pumpDoc(tester, [
+        bulletedListNode(text: 'a'),
+        bulletedListNode(text: 'b'),
+      ]);
+      state.selection = Selection.collapsed(Position(path: [0], offset: 0));
+      await tester.pump(const Duration(milliseconds: 400));
+      final from = _center(state, [1]);
+      final g = await tester.startGesture(from);
+      await tester.pump(const Duration(milliseconds: 700));
+      for (var i = 1; i <= 6; i++) {
+        await g.moveTo(from + Offset(15.0 * i, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      // Let the selection's own follow-up timers fire (the long press selects a word).
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      expect(state.document.root.children.length, 2,
+          reason: 'a select drag must not nest the row');
     });
 
     testWidgets('right-to-left: swiping LEFT nests the row', (tester) async {

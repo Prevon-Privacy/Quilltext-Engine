@@ -95,6 +95,11 @@ class _TwoFingerIndentDetectorState extends State<TwoFingerIndentDetector> {
   bool _single = false;
   int? _singlePointer;
 
+  /// When (pointer clock) and with what selection the one-finger touch began: a press held for the long-press time, or a
+  /// selection that became a range since, is a SELECT drag (word select, extend), never an indent swipe.
+  Duration _singleDownAt = Duration.zero;
+  Selection? _singleDownSelection;
+
   void _reset() {
     final p = _singlePointer;
     if (p != null) TouchDragHandleGate.releasePan(p);
@@ -217,6 +222,8 @@ class _TwoFingerIndentDetectorState extends State<TwoFingerIndentDetector> {
 
     _single = true;
     _singlePointer = e.pointer;
+    _singleDownAt = e.timeStamp;
+    _singleDownSelection = sel;
     _target = block;
     // Keep only the caret-dragging pan recognizer out of the arena; taps and
     // long-press (word select) still work, and vertical scrolling is a
@@ -224,9 +231,29 @@ class _TwoFingerIndentDetectorState extends State<TwoFingerIndentDetector> {
     TouchDragHandleGate.claimPan(e.pointer);
   }
 
+  bool _isSelectDrag(PointerMoveEvent e) {
+    if (e.timeStamp - _singleDownAt >= kLongPressTimeout) return true;
+    final sel = context.read<EditorState>().selection;
+    return sel != null && !sel.isCollapsed && sel != _singleDownSelection;
+  }
+
+  /// Gives up one-finger mode for this touch: the pan is released and nothing more is applied until every finger is up.
+  void _dropSingle() {
+    final p = _singlePointer;
+    if (p != null) TouchDragHandleGate.releasePan(p);
+    _single = false;
+    _singlePointer = null;
+    _ignore = true;
+  }
+
   void _onSingleMove(PointerMoveEvent e) {
     final d = _now[e.pointer]! - _start[e.pointer]!;
     if (!_active) {
+      if (_isSelectDrag(e)) {
+        // Long-press then drag (word select, extend the range): leave the pointer to the selection, never indent.
+        _dropSingle();
+        return;
+      }
       if (d.dx.abs() >= _activateDistance && d.dx.abs() > 1.5 * d.dy.abs()) {
         _active = true;
       } else {

@@ -6,6 +6,10 @@ class DividerBlockKeys {
   const DividerBlockKeys._();
 
   static const String type = 'divider';
+
+  /// The divider's own colour: a colour NAME (the host's palette word, never a value), so a theme change recolours it. Absent = the
+  /// theme's default line.
+  static const String color = 'color';
 }
 
 // creating a new callout node
@@ -27,11 +31,15 @@ class DividerBlockComponentBuilder extends BlockComponentBuilder {
     this.lineColor = Colors.grey,
     this.height = 10,
     this.wrapper,
+    this.namedColor,
   });
 
   final Color lineColor;
   final double height;
   final DividerBlockWrapper? wrapper;
+
+  /// Turns a stored colour name into a colour in the current theme; null (or a null answer) keeps [lineColor].
+  final Color? Function(String name)? namedColor;
 
   @override
   BlockComponentWidget build(BlockComponentContext blockComponentContext) {
@@ -43,6 +51,7 @@ class DividerBlockComponentBuilder extends BlockComponentBuilder {
       lineColor: lineColor,
       height: height,
       wrapper: wrapper,
+      namedColor: namedColor,
       showActions: showActions(node),
       actionBuilder: (context, state) => actionBuilder(
         blockComponentContext,
@@ -70,11 +79,13 @@ class DividerBlockComponentWidget extends BlockComponentStatefulWidget {
     this.lineColor = Colors.grey,
     this.height = 10,
     this.wrapper,
+    this.namedColor,
   });
 
   final Color lineColor;
   final double height;
   final DividerBlockWrapper? wrapper;
+  final Color? Function(String name)? namedColor;
 
   @override
   State<DividerBlockComponentWidget> createState() =>
@@ -93,13 +104,19 @@ class _DividerBlockComponentWidgetState
   final dividerKey = GlobalKey();
   RenderBox? get _renderBox => context.findRenderObject() as RenderBox?;
 
+  Color get _lineColor {
+    final name = node.attributes[DividerBlockKeys.color];
+    final own = name is String ? widget.namedColor?.call(name) : null;
+    return own ?? widget.lineColor;
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget child = Container(
       height: widget.height,
       alignment: Alignment.center,
       child: Divider(
-        color: widget.lineColor,
+        color: _lineColor,
         thickness: 1,
       ),
     );

@@ -70,8 +70,10 @@ class NonDeltaTextInputService extends TextInputService with TextInputClient {
     TextInputConfiguration configuration,
   ) {
     final formattedValue = textEditingValue.format();
+    // The same value only short-circuits while the connection is still up: after the screen was off the OS drops it, the editor
+    // keeps its caret, and tapping that spot must bring the keyboard back (an equal value on a dead connection is not "done").
     if (!formattedValue.isValid() ||
-        currentTextEditingValue == formattedValue) {
+        (currentTextEditingValue == formattedValue && attached)) {
       return;
     }
 
