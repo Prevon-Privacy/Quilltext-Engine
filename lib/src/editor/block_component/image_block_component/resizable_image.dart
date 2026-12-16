@@ -325,11 +325,11 @@ class ResizableImageState extends State<ResizableImage> {
   }
 
   bool _remoteImageAllowed(BuildContext context) {
-    if (_loadRemoteOnce) return true;
     try {
-      return context.read<RemoteImagePolicy>().allowed;
+      final policy = context.read<RemoteImagePolicy>();
+      return policy.allowed || (_loadRemoteOnce && policy.allowLoadOnce);
     } on ProviderNotFoundException {
-      return false;
+      return _loadRemoteOnce;
     }
   }
 
@@ -343,8 +343,11 @@ class ResizableImageState extends State<ResizableImage> {
 
   Widget _buildBlockedRemoteImage(BuildContext context, double width) {
     String label;
+    var mayLoadOnce = true;
     try {
-      label = context.read<RemoteImagePolicy>().blockedLabel;
+      final policy = context.read<RemoteImagePolicy>();
+      label = policy.blockedLabel;
+      mayLoadOnce = policy.allowLoadOnce;
     } on ProviderNotFoundException {
       // No host policy: use a neutral default. The host app always provides a
       // localized label; this fallback only serves bare use of the fork.
@@ -352,7 +355,7 @@ class ResizableImageState extends State<ResizableImage> {
     }
     return GestureDetector(
       key: const Key('blocked_remote_image'),
-      onTap: () => setState(() => _loadRemoteOnce = true),
+      onTap: mayLoadOnce ? () => setState(() => _loadRemoteOnce = true) : null,
       child: Container(
         height: 100,
         width: width,
@@ -366,8 +369,11 @@ class ResizableImageState extends State<ResizableImage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.image_not_supported_outlined, size: 18),
-            const SizedBox(width: 8),
-            Flexible(child: Text(label, textAlign: TextAlign.center)),
+            // The host's label invites a tap, so it is not shown where a tap loads nothing.
+            if (mayLoadOnce) ...[
+              const SizedBox(width: 8),
+              Flexible(child: Text(label, textAlign: TextAlign.center)),
+            ],
           ],
         ),
       ),

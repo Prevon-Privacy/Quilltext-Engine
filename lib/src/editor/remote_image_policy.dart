@@ -16,7 +16,13 @@ class RemoteImagePolicy {
     required this.allowed,
     required this.blockedLabel,
     this.hiddenPictureLabel = 'Picture hidden. Tap to show it.',
+    this.allowLoadOnce = true,
   });
+
+  /// Whether a tap on a blocked remote image may fetch that one image. False
+  /// for a host that must never touch the network for this document (a sealed
+  /// note): the placeholder is then inert.
+  final bool allowLoadOnce;
 
   /// Localized text laid over a received picture that is blurred until tapped.
   final String hiddenPictureLabel;
