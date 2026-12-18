@@ -103,7 +103,9 @@ bool pasteHtmlWithinBudget(String html) {
       }
       next = close < 0 ? n : close + 1;
       final selfClosed = close > 0 && html.codeUnitAt(close - 1) == 0x2F;
-      if (close >= 0 && _rawText.contains(name) && !selfClosed) {
+      // Inside <svg>/<math> the parser makes <style>, <title> ... real elements, so they are not raw text there.
+      final foreign = open.contains('svg') || open.contains('math');
+      if (close >= 0 && !foreign && _rawText.contains(name) && !selfClosed) {
         final e = (lower ??= html.toLowerCase()).indexOf('</$name', next);
         next = e < 0 ? n : e;
       } else if (!_voidTags.contains(name) &&
