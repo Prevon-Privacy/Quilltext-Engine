@@ -17,6 +17,10 @@ class FileCard extends StatelessWidget {
     this.onMore,
   });
 
+  /// The host app's picture of a file (its first page, a frame...), drawn in the card's tile in place of the type icon. Null, or
+  /// unset, keeps the icon. The editor itself never reads a file's bytes.
+  static Widget Function(FileViewRequest file)? thumbBuilder;
+
   final FileViewRequest file;
   final FileCardStatus status;
   final FileCardWords words;
@@ -74,7 +78,8 @@ class FileCard extends StatelessWidget {
               color: tint.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(fileIconFor(file.mime, cleaned), color: tint),
+            child: thumbBuilder?.call(file) ??
+                Icon(fileIconFor(file.mime, cleaned), color: tint),
           ),
           SizedBox(width: gap),
           Expanded(
