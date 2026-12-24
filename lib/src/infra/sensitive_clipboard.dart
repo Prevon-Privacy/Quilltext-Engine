@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:flutter/foundation.dart'
+    show kDebugMode, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 // dry-ok: the editor is published standalone and cannot import the host app's shared helpers, so it keeps its own copy of the host's
 // sensitive-clipboard helper; the two behave identically (same channel, expiry, still-ours clear). Change both.
@@ -25,15 +28,86 @@ class EditorSensitiveClipboard {
 
   static bool get _secureEnabled => secureEnabledResolver?.call() ?? true;
 
+  /// Test hook: pretend to run on `android`, `ios`, `macos`, `windows` or `linux`. Null = the real platform.
+  @visibleForTesting
+  static String? debugPlatformOverride;
+
+  static String get _os => debugPlatformOverride ?? Platform.operatingSystem;
+
+  static bool get _isMobile => _os == 'android' || _os == 'ios';
+
+  /// macOS and Windows: the host's runner serves the same channel and marks the text "keep out of clipboard history". Used only once
+  /// the host has installed [secureEnabledResolver] (a standalone editor or a plain test has no such runner), and not again after the
+  /// runner answered that it has no channel.
+  static bool get _isDesktopNative =>
+      secureEnabledResolver != null &&
+      !_desktopNativeMissing &&
+      (_os == 'macos' || _os == 'windows');
+
+  static bool _desktopNativeMissing = false;
+
+  @visibleForTesting
+  static void debugReset() {
+    cancelTimer();
+    debugPlatformOverride = null;
+    _desktopNativeMissing = false;
+  }
+
   static Duration _effectiveDelay(Duration? timeout) =>
       timeout ?? autoClearDelayResolver?.call() ?? defaultTimeout;
 
   static void _armTimer(Duration? timeout) {
     final duration = _effectiveDelay(timeout);
-    if (duration <= Duration.zero) return;
+    if (duration <= Duration.zero) {
+      _expiresAt = null;
+      return;
+    }
+    // The timer does not run while the app is suspended, so the wall-clock expiry is kept too and checked on resume.
+    _expiresAt = DateTime.now().add(duration);
+    _watchResume();
     _clearTimer = Timer(duration, () {
+      if (_nativeOwnsExpiry) {
+        _forget();
+        return;
+      }
       _clearIfStillOurs();
     });
+  }
+
+  static DateTime? _expiresAt;
+
+  static bool _resumeWatched = false;
+
+  /// On a phone the native side expires the copy. A read from here is blind in the background (or raises the iOS paste prompt) and
+  /// could wipe somebody else's copy, so there the Dart side only forgets.
+  static bool get _nativeOwnsExpiry => _secureEnabled && _isMobile;
+
+  static void _forget() {
+    _clearTimer?.cancel();
+    _clearTimer = null;
+    _expiresAt = null;
+    _lastCopied = null;
+  }
+
+  /// Wipes the clipboard when the pending expiry passed while the app was suspended, if it still holds our text. Called on resume.
+  static Future<void> clearIfExpired({DateTime? now}) async {
+    final due = _expiresAt;
+    if (due == null || (now ?? DateTime.now()).isBefore(due)) return;
+    if (_nativeOwnsExpiry) {
+      _forget();
+      return;
+    }
+    await clearIfOurs(failClosed: false);
+  }
+
+  static void _watchResume() {
+    if (_resumeWatched) return;
+    try {
+      WidgetsBinding.instance.addObserver(_ResumeClear());
+      _resumeWatched = true;
+    } catch (_) {
+      // No widgets binding (a headless tool): the timer is all there is.
+    }
   }
 
   /// The text this class last put on the clipboard; the timer only clears when
@@ -63,8 +137,9 @@ class EditorSensitiveClipboard {
   /// clipboard trusts its in-memory twin only while this equals the clipboard's text.
   static String? get lastCopiedText => _lastCopied;
 
-  static Future<void> _clearIfStillOurs() async {
+  static Future<void> _clearIfStillOurs({bool failClosed = true}) async {
     _clearTimer = null;
+    _expiresAt = null;
     final ours = _lastCopied;
     if (ours == null) return;
     try {
@@ -76,6 +151,8 @@ class EditorSensitiveClipboard {
         return;
       }
     } catch (_) {
+      // The resume check: a failed read never wipes text that may not be ours.
+      if (!failClosed) return;
       // getData throws when the board holds no text at all (an image or a file) and when it cannot be read (iOS paste prompt). No text
       // on the board means it is not ours to wipe; anything else (text we cannot read, or a failing probe) clears to fail closed.
       try {
@@ -91,10 +168,10 @@ class EditorSensitiveClipboard {
   }
 
   /// Vault lock / logout: stop the timer and wipe what THIS class placed on the clipboard, unless something newer replaced it. Never throws.
-  static Future<void> clearIfOurs() async {
+  static Future<void> clearIfOurs({bool failClosed = true}) async {
     _clearTimer?.cancel();
     try {
-      await _clearIfStillOurs();
+      await _clearIfStillOurs(failClosed: failClosed);
     } catch (_) {
       _lastCopied = null;
     }
@@ -128,10 +205,11 @@ class EditorSensitiveClipboard {
   }
 
   /// Android sets the sensitive flag natively; iOS writes a local-only pasteboard item (no Universal Clipboard). Both carry a native
-  /// expiry equal to the auto-clear delay, so the OS drops the text even when the Dart timer never fires (app suspended).
+  /// expiry equal to the auto-clear delay, so the OS drops the text even when the Dart timer never fires (app suspended). macOS and
+  /// Windows add the "keep out of clipboard history" markers and have no native expiry; if that fails the copy is a plain one.
   static Future<bool> _setClipboardWithSensitiveFlag(
       String text, Duration? timeout) async {
-    if (_secureEnabled && (Platform.isAndroid || Platform.isIOS)) {
+    if (_secureEnabled && (_isMobile || _isDesktopNative)) {
       try {
         final delay = _effectiveDelay(timeout);
         await _sensitiveChannel.invokeMethod(sensitiveMethod, {
@@ -141,11 +219,12 @@ class EditorSensitiveClipboard {
         });
         return true;
       } catch (e) {
-        // Refuse: a plain write would hand the secret to clipboard managers.
         if (kDebugMode) {
-          debugPrint('[SEC] Sensitive clipboard channel failed, copy refused: $e');
+          debugPrint('[SEC] Sensitive clipboard channel failed: $e');
         }
-        return false;
+        // Refuse: a plain write would hand the secret to clipboard managers.
+        if (_isMobile) return false;
+        if (e is MissingPluginException) _desktopNativeMissing = true;
       }
     }
     await Clipboard.setData(ClipboardData(text: text));
@@ -155,6 +234,7 @@ class EditorSensitiveClipboard {
   static Future<void> clear() async {
     _clearTimer?.cancel();
     _clearTimer = null;
+    _expiresAt = null;
     _lastCopied = null;
     await Clipboard.setData(const ClipboardData(text: ''));
   }
@@ -162,6 +242,7 @@ class EditorSensitiveClipboard {
   static void cancelTimer() {
     _clearTimer?.cancel();
     _clearTimer = null;
+    _expiresAt = null;
   }
 
   static bool get hasActiveTimer => _clearTimer?.isActive ?? false;
@@ -169,5 +250,15 @@ class EditorSensitiveClipboard {
   static Duration? get remainingTime {
     if (_clearTimer == null || !_clearTimer!.isActive) return null;
     return null;
+  }
+}
+
+/// Clears an overdue copy when the app returns to the foreground.
+class _ResumeClear with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      EditorSensitiveClipboard.clearIfExpired();
+    }
   }
 }
