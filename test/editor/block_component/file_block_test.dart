@@ -149,7 +149,7 @@ void main() {
     });
   });
 
-  group('hide from the assistant', () {
+  group('hiddenFromAi attribute', () {
     testWidgets(
         'toggle writes the attribute on the block, shows the badge, undo clears it',
         (tester) async {
